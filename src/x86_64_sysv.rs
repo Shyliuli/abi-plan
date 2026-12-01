@@ -42,6 +42,88 @@ const X86_64_SYSV_XMM_REG: [Register; X86_64_SYSV_XMM_REG_LEN] = [
     Register::Xmm6,
     Register::Xmm7,
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum X64StructClass {
+    NoClass,
+    Integer,
+    Sse,
+    Memory,
+}
+// x64Struct的合并规则
+fn merge_class(a: X64StructClass, b: X64StructClass) -> X64StructClass {
+    match (a, b) {
+        // NoClass合并时按照对方
+        (X64StructClass::NoClass, x) | (x, X64StructClass::NoClass) => x,
+        // Memory会传染
+        (X64StructClass::Memory, _) | (_, X64StructClass::Memory) => X64StructClass::Memory,
+        // Integer会在无Memory的情况下传染
+        (X64StructClass::Integer, _) | (_, X64StructClass::Integer) => X64StructClass::Integer,
+        // 均为SSE为SSE
+        (X64StructClass::Sse, X64StructClass::Sse) => X64StructClass::Sse,
+    }
+}
+// 遍历结构体，获取sub_layout的Class
+// 
+fn walk(layout: &Layout, offset: usize, classes: &mut [X64StructClass; 2]) {
+    //空结构体类型
+    if layout.size == 0 {
+        classes[0] = X64StructClass::NoClass;
+        classes[1] = X64StructClass::NoClass
+    }
+    match layout.kind {
+        CTypeKind::Int => {
+            // 一个字段的字节[offset, offset + size - 1]
+            // 按照eightbyte/8得到class
+            // class则按照类型将同一个eightbyte 之前的classes(比如一个float 一个inr)
+            //(之前就是SSE，这里变成merge_class(SSE,Int))
+            for i in (offset / 8)..=((offset + layout.size - 1) / 8) {
+                classes[i] = merge_class(classes[i], X64StructClass::Integer);
+            }
+        }
+        CTypeKind::Float => {
+            if layout.size > 8 {
+                todo!("x87 / long double");
+            }
+            for i in (offset / 8)..=((offset + layout.size - 1) / 8) {
+                classes[i] = merge_class(classes[i], X64StructClass::Sse);
+            }
+        }
+        CTypeKind::Struct => {
+            // 递归处理结构体
+            // 调用walk的结构体小于16字节，这里就不需要检查了
+            for (sub, &off) in layout.sub_layout.iter().zip(&layout.offset) {
+                walk(sub, offset + off, classes);
+            }
+        }
+        CTypeKind::Array => {
+            let elem = &layout.sub_layout[0];
+            // 类似递归调用结构体地递归array
+            for i in 0..(layout.size / elem.size) {
+                walk(elem, offset + i * elem.size, classes);
+            }
+        }
+        CTypeKind::Union => {
+            // Union的offset均为base_offset
+            for sub in &layout.sub_layout {
+                walk(sub, offset, classes);
+            }
+        }
+    }
+}
+fn classify(layout: &Layout) -> [X64StructClass; 2] {
+    if layout.size == 0 {
+        todo!("NoClass / empty layout");
+    }
+    if layout.size > 16 {
+        return [X64StructClass::Memory, X64StructClass::Memory];
+    }
+    /*16字节以内，最多2个classes*/
+    let mut classes = [X64StructClass::NoClass; 2];
+    // 递归分类
+    walk(layout, 0, &mut classes);
+    classes
+}
 impl X64SysvState {
     pub fn new() -> Self {
         // 0 初始化
@@ -69,13 +151,14 @@ impl X64SysvState {
                         Ok(self.stack_alloc(layout))
                     }
                 }
-                16 => {if let Some(&[r0, r1]) = X86_64_SYSV_INT_REG.get(self.reg..self.reg+2) {
+                16 => {
+                    if let Some(&[r0, r1]) = X86_64_SYSV_INT_REG.get(self.reg..self.reg + 2) {
                         self.reg += 2;
                         return Ok(Place {
                             size: layout.size,
                             align: layout.align,
                             alloc: Allocation::Reg {
-                                regs: [r0,r1],
+                                regs: [r0, r1],
                                 len: 2,
                             },
                         });
@@ -169,9 +252,50 @@ impl<'a> X64SysPlanner<'a> {
                     },
                 })
             }
-            t => {
-                todo!("todo:impl return type{:?}", t)
+            // C语言不允许返回数组
+            CTypeKind::Array => {
+                bail!("Array is not allowed to return")
             }
+            // Union: Union在classify中和struct相同
+            // 因为它等效于offset均为0的结构体
+            CTypeKind::Struct | CTypeKind::Union=> {
+                use X64StructClass::*;
+                let alloc = match classify(ret) {
+                    [Memory, _] | [_, Memory] => Allocation::Sret,
+                    [Integer, NoClass] => Allocation::Reg {
+                        regs: [Register::Rax, Register::default()],
+                        len: 1,
+                    },
+                    [Sse, NoClass] => Allocation::Reg {
+                        regs: [Register::Xmm0, Register::default()],
+                        len: 1,
+                    },
+                    [Integer, Integer] => Allocation::Reg {
+                        regs: [Register::Rax, Register::Rdx],
+                        len: 2,
+                    },
+                    [Integer, Sse] => Allocation::Reg {
+                        regs: [Register::Rax, Register::Xmm0],
+                        len: 2,
+                    },
+                    [Sse, Integer] => Allocation::Reg {
+                        regs: [Register::Xmm0, Register::Rax],
+                        len: 2,
+                    },
+                    [Sse, Sse] => Allocation::Reg {
+                        regs: [Register::Xmm0, Register::Xmm1],
+                        len: 2,
+                    },
+                    [NoClass, NoClass] => Allocation::Void,
+                    _ => bail!("Unsupported struct return: {:?}", ret),
+                };
+                Ok(Place {
+                    size: ret.size,
+                    align: ret.align,
+                    alloc,
+                })
+            }
+            
         }
     }
     pub fn plan(&self, mut on_arg: impl FnMut(Place)) -> Result<usize> {
@@ -200,6 +324,9 @@ impl Backend for X86_64SysvBackend {
         .collect();
         let p = X64SysPlanner::new(&args, ret);
         let ret = p.ret()?;
+        if matches!(ret.alloc, Allocation::Sret) {
+            todo!("支持 Sret（需占掉 %rdi）");
+        }
         let args = unsafe { malloc(size_of::<Place>() * args.len()) } as *mut Place;
         let mut cur = 0usize;
         let ss = p.plan(|piece| {
