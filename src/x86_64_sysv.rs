@@ -186,7 +186,77 @@ impl X64SysvState {
                 }
                 _ => bail!("Unsupported float size {}", layout.size),
             },
-            kind => bail!("Unsupported arg kind {:?}", kind),
+            CTypeKind::Array => {
+                // 数组退化为指针->int64
+                self.alloc(&Layout::from(CType::Int { len: 8 }))
+            }
+            CTypeKind::Struct | CTypeKind::Union => {
+                use X64StructClass::*;
+                let alloc = match classify(layout) {
+                    // Memory: stack
+                    [Memory, _] | [_, Memory] => return Ok(self.stack_alloc(layout)),
+                    // 一个整数/浮点
+                    [Integer, NoClass] => match X86_64_SYSV_INT_REG.get(self.reg) {
+                        Some(&r0) => {
+                            self.reg += 1;
+                            Allocation::Reg { regs: [r0, Register::default()], len: 1 }
+                        }
+                        None => return Ok(self.stack_alloc(layout)),
+                    },
+                    [Sse, NoClass] => match X86_64_SYSV_XMM_REG.get(self.xmm_reg) {
+                        Some(&r0) => {
+                            self.xmm_reg += 1;
+                            Allocation::Reg { regs: [r0, Register::default()], len: 1 }
+                        }
+                        None => return Ok(self.stack_alloc(layout)),
+                    },
+                    // 2个整数/浮点(不能一个在寄存器一个在栈！)
+                    [Integer, Integer] => match X86_64_SYSV_INT_REG.get(self.reg..self.reg + 2) {
+                        Some(&[r0, r1]) => {
+                            self.reg += 2;
+                            Allocation::Reg { regs: [r0, r1], len: 2 }
+                        }
+                        _ => return Ok(self.stack_alloc(layout)),
+                    },
+                    [Sse, Sse] => match X86_64_SYSV_XMM_REG.get(self.xmm_reg..self.xmm_reg + 2) {
+                        Some(&[r0, r1]) => {
+                            self.xmm_reg += 2;
+                            Allocation::Reg { regs: [r0, r1], len: 2 }
+                        }
+                        _ => return Ok(self.stack_alloc(layout)),
+                    },
+                    // 整数浮点混合
+                    [Integer, Sse] => match (
+                        X86_64_SYSV_INT_REG.get(self.reg),
+                        X86_64_SYSV_XMM_REG.get(self.xmm_reg),
+                    ) {
+                        (Some(&r0), Some(&r1)) => {
+                            self.reg += 1;
+                            self.xmm_reg += 1;
+                            Allocation::Reg { regs: [r0, r1], len: 2 }
+                        }
+                        _ => return Ok(self.stack_alloc(layout)),
+                    },
+                    [Sse, Integer] => match (
+                        X86_64_SYSV_XMM_REG.get(self.xmm_reg),
+                        X86_64_SYSV_INT_REG.get(self.reg),
+                    ) {
+                        (Some(&r0), Some(&r1)) => {
+                            self.xmm_reg += 1;
+                            self.reg += 1;
+                            Allocation::Reg { regs: [r0, r1], len: 2 }
+                        }
+                        _ => return Ok(self.stack_alloc(layout)),
+                    },
+                    [NoClass, NoClass] => Allocation::Void,
+                    _ => bail!("Unsupported struct in alloc: {:?}", layout),
+                };
+                Ok(Place {
+                    size: layout.size,
+                    align: layout.align,
+                    alloc,
+                })
+            }
         }
     }
     fn stack_alloc(&mut self, layout: &Layout) -> Place {
