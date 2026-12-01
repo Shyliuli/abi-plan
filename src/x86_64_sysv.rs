@@ -132,6 +132,14 @@ impl X64SysvState {
             stack_offset: 0,
         }
     }
+    pub fn new_sret()->Self{
+        // Sret 情况下，跳过%rdi
+        Self {
+            reg: 1,
+            xmm_reg: 0,
+            stack_offset: 0,
+        }
+    }
     pub fn alloc(&mut self, layout: &Layout) -> Result<Place> {
         match layout.kind {
             CTypeKind::Int => match layout.size {
@@ -278,7 +286,7 @@ impl<'a> X64SysPlanner<'a> {
     pub fn new(args: &'a [Layout], ret: Option<Layout>) -> Self {
         X64SysPlanner { args, ret }
     }
-    pub fn ret(&self) -> Result<Place> {
+    fn ret(&self) -> Result<Place> {
         let Some(ret) = &self.ret else {
             return Ok(Place {
                 size: 0,
@@ -367,22 +375,29 @@ impl<'a> X64SysPlanner<'a> {
             
         }
     }
-    pub fn plan(&self, mut on_arg: impl FnMut(Place)) -> Result<usize> {
-        let mut state = X64SysvState::new();
+    // 返回ret类型和栈
+
+    pub fn plan(&self, mut on_arg: impl FnMut(Place)) -> Result<(Place,usize)> {
+        let ret= self.ret()?;
+        // plan需要根据sret情况分配rdi
+        let mut state = match ret.alloc{
+            Allocation::Sret => {
+                X64SysvState::new_sret()
+            }
+            _ => {
+                X64SysvState::new()
+            }
+        };
         for arg in self.args {
             let p = state.alloc(arg)?;
             on_arg(p);
         }
         //SysV 要求 call 前 %rsp 16 字节对齐
-        Ok(align_up(state.stack_offset, 16))
+        Ok((ret,align_up(state.stack_offset, 16)))
     }
 }
 impl Backend for X86_64SysvBackend {
     fn gen_plan(f: CFunc) -> Result<CallPlan> {
-        let ret = match f.ret {
-            CType::Void => None,
-            other => Some(Layout::from(other)),
-        };
         let args: Vec<Layout> = if f.args_len == 0 {
             &[]
         } else {
@@ -391,14 +406,14 @@ impl Backend for X86_64SysvBackend {
         .iter()
         .map(|i| Layout::from(*i))
         .collect();
-        let p = X64SysPlanner::new(&args, ret);
-        let ret = p.ret()?;
-        if matches!(ret.alloc, Allocation::Sret) {
-            todo!("支持 Sret（需占掉 %rdi）");
-        }
+        let ret_layout = match f.ret {
+            CType::Void => None,
+            t => Some(Layout::from(t)),
+        };
+        let p = X64SysPlanner::new(&args, ret_layout);
         let args = unsafe { malloc(size_of::<Place>() * args.len()) } as *mut Place;
         let mut cur = 0usize;
-        let ss = p.plan(|piece| {
+        let (ret,ss) = p.plan(|piece| {
             unsafe { *args.add(cur) = piece };
             cur += 1;
         })?;
