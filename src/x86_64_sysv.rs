@@ -66,10 +66,9 @@ fn merge_class(a: X64StructClass, b: X64StructClass) -> X64StructClass {
 // 遍历结构体，获取sub_layout的Class
 // 
 fn walk(layout: &Layout, offset: usize, classes: &mut [X64StructClass; 2]) {
-    //空结构体类型
+    //空结构体类型, 什么都不要做，已经是0初始化了，在递归中如果写入两个NoClass会覆盖
     if layout.size == 0 {
-        classes[0] = X64StructClass::NoClass;
-        classes[1] = X64StructClass::NoClass
+        return;
     }
     match layout.kind {
         CTypeKind::Int => {
