@@ -46,35 +46,11 @@ pub struct CallPlan {
     pub stack_size: usize,
 }
 
-#[derive(Debug, Clone, Copy)]
-#[repr(C)]
-/// 寄存器，后续可扩展为按 ABI 返回不同的寄存器。
-pub enum Register {
-    Rax,
-    Rcx,
-    Rdx,
-    Rbx,
-    Rsp,
-    Rbp,
-    Rsi,
-    Rdi,
-    R8,
-    R9,
-    Xmm0,
-    Xmm1,
-    Xmm2,
-    Xmm3,
-    Xmm4,
-    Xmm5,
-    Xmm6,
-    Xmm7,
-}
-impl Default for Register {
-    fn default() -> Self {
-        //如果你不关心它是什么
-        Register::Rax
-    }
-}
+pub type Register = u32;
+
+
+
+
 
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
@@ -234,7 +210,6 @@ impl From<CType> for Layout {
     }
 }
 
-pub trait Backend {
-    //输入CFunc返回Plan
-    fn gen_plan(f: CFunc) -> Result<CallPlan>;
+pub(crate) trait Backend {
+    fn gen_plan(args: &[Layout], ret: Option<&Layout>) -> Result<(Place, Vec<Place>, usize)>;
 }

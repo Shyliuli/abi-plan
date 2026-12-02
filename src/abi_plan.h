@@ -3,29 +3,63 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-/**
- * 寄存器，后续可扩展为按 ABI 返回不同的寄存器。
- */
-typedef enum Register {
-  Register_Rax,
-  Register_Rcx,
-  Register_Rdx,
-  Register_Rbx,
-  Register_Rsp,
-  Register_Rbp,
-  Register_Rsi,
-  Register_Rdi,
-  Register_R8,
-  Register_R9,
-  Register_Xmm0,
-  Register_Xmm1,
-  Register_Xmm2,
-  Register_Xmm3,
-  Register_Xmm4,
-  Register_Xmm5,
-  Register_Xmm6,
-  Register_Xmm7,
-} Register;
+enum X64Register
+#if __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // __STDC_VERSION__ >= 202311L
+ {
+  X64Register_Rax = 0,
+  X64Register_Rcx,
+  X64Register_Rdx,
+  X64Register_Rbx,
+  X64Register_Rsp,
+  X64Register_Rbp,
+  X64Register_Rsi,
+  X64Register_Rdi,
+  X64Register_R8,
+  X64Register_R9,
+  X64Register_Xmm0,
+  X64Register_Xmm1,
+  X64Register_Xmm2,
+  X64Register_Xmm3,
+  X64Register_Xmm4,
+  X64Register_Xmm5,
+  X64Register_Xmm6,
+  X64Register_Xmm7,
+};
+#if __STDC_VERSION__ >= 202311L
+typedef enum X64Register X64Register;
+#else
+typedef uint32_t X64Register;
+#endif // __STDC_VERSION__ >= 202311L
+
+enum Loong64Register
+#if __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // __STDC_VERSION__ >= 202311L
+ {
+  Loong64Register_A0 = 0,
+  Loong64Register_A1,
+  Loong64Register_A2,
+  Loong64Register_A3,
+  Loong64Register_A4,
+  Loong64Register_A5,
+  Loong64Register_A6,
+  Loong64Register_A7,
+  Loong64Register_Fa0,
+  Loong64Register_Fa1,
+  Loong64Register_Fa2,
+  Loong64Register_Fa3,
+  Loong64Register_Fa4,
+  Loong64Register_Fa5,
+  Loong64Register_Fa6,
+  Loong64Register_Fa7,
+};
+#if __STDC_VERSION__ >= 202311L
+typedef enum Loong64Register Loong64Register;
+#else
+typedef uint32_t Loong64Register;
+#endif // __STDC_VERSION__ >= 202311L
 
 /**
  * C 类型。
@@ -97,6 +131,8 @@ typedef struct CFunc {
   struct CType ret;
 } CFunc;
 
+typedef uint32_t Register;
+
 typedef enum Loc_Tag {
   Loc_Reg,
   Loc_Stack,
@@ -106,7 +142,7 @@ typedef struct Loc {
   Loc_Tag tag;
   union {
     struct {
-      enum Register reg;
+      Register reg;
     };
     struct {
       uintptr_t stack;
