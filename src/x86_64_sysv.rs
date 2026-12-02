@@ -2,8 +2,26 @@ use anyhow::*;
 use core::{ffi::c_void, slice};
 
 use crate::datastruct::{
-    Allocation, Backend, CFunc, CType, CTypeKind, CallPlan, Layout, Place, Register, align_up,
+    Allocation, Backend, CFunc, CType, CTypeKind, CallPlan, Layout, Loc, Piece, Place, Register,
+    align_up,
 };
+
+fn direct1(loc: Loc, size: usize) -> Allocation {
+    Allocation::Direct {
+        pieces: [Piece { loc, offset: 0, size }, Piece::default()],
+        len: 1,
+    }
+}
+
+fn direct2(r0: Register, r1: Register, total_size: usize) -> Allocation {
+    Allocation::Direct {
+        pieces: [
+            Piece { loc: Loc::Reg(r0), offset: 0, size: 8 },
+            Piece { loc: Loc::Reg(r1), offset: 8, size: total_size - 8 },
+        ],
+        len: 2,
+    }
+}
 
 // 指针:使用malloc
 /// cbindgen:ignore
@@ -149,10 +167,7 @@ impl X64SysvState {
                         return Ok(Place {
                             size: layout.size,
                             align: layout.align,
-                            alloc: Allocation::Reg {
-                                regs: [reg, Register::default()],
-                                len: 1,
-                            },
+                            alloc: direct1(Loc::Reg(reg), layout.size),
                         });
                     } else {
                         Ok(self.stack_alloc(layout))
@@ -164,10 +179,7 @@ impl X64SysvState {
                         return Ok(Place {
                             size: layout.size,
                             align: layout.align,
-                            alloc: Allocation::Reg {
-                                regs: [r0, r1],
-                                len: 2,
-                            },
+                            alloc: direct2(r0, r1, layout.size),
                         });
                     } else {
                         Ok(self.stack_alloc(layout))
@@ -182,10 +194,7 @@ impl X64SysvState {
                         Ok(Place {
                             size: layout.size,
                             align: layout.align,
-                            alloc: Allocation::Reg {
-                                regs: [reg, Register::default()],
-                                len: 1,
-                            },
+                            alloc: direct1(Loc::Reg(reg), layout.size),
                         })
                     } else {
                         Ok(self.stack_alloc(layout))
@@ -206,14 +215,14 @@ impl X64SysvState {
                     [Integer, NoClass] => match X86_64_SYSV_INT_REG.get(self.reg) {
                         Some(&r0) => {
                             self.reg += 1;
-                            Allocation::Reg { regs: [r0, Register::default()], len: 1 }
+                            direct1(Loc::Reg(r0), layout.size)
                         }
                         None => return Ok(self.stack_alloc(layout)),
                     },
                     [Sse, NoClass] => match X86_64_SYSV_XMM_REG.get(self.xmm_reg) {
                         Some(&r0) => {
                             self.xmm_reg += 1;
-                            Allocation::Reg { regs: [r0, Register::default()], len: 1 }
+                            direct1(Loc::Reg(r0), layout.size)
                         }
                         None => return Ok(self.stack_alloc(layout)),
                     },
@@ -221,14 +230,14 @@ impl X64SysvState {
                     [Integer, Integer] => match X86_64_SYSV_INT_REG.get(self.reg..self.reg + 2) {
                         Some(&[r0, r1]) => {
                             self.reg += 2;
-                            Allocation::Reg { regs: [r0, r1], len: 2 }
+                            direct2(r0, r1, layout.size)
                         }
                         _ => return Ok(self.stack_alloc(layout)),
                     },
                     [Sse, Sse] => match X86_64_SYSV_XMM_REG.get(self.xmm_reg..self.xmm_reg + 2) {
                         Some(&[r0, r1]) => {
                             self.xmm_reg += 2;
-                            Allocation::Reg { regs: [r0, r1], len: 2 }
+                            direct2(r0, r1, layout.size)
                         }
                         _ => return Ok(self.stack_alloc(layout)),
                     },
@@ -240,7 +249,7 @@ impl X64SysvState {
                         (Some(&r0), Some(&r1)) => {
                             self.reg += 1;
                             self.xmm_reg += 1;
-                            Allocation::Reg { regs: [r0, r1], len: 2 }
+                            direct2(r0, r1, layout.size)
                         }
                         _ => return Ok(self.stack_alloc(layout)),
                     },
@@ -251,7 +260,7 @@ impl X64SysvState {
                         (Some(&r0), Some(&r1)) => {
                             self.xmm_reg += 1;
                             self.reg += 1;
-                            Allocation::Reg { regs: [r0, r1], len: 2 }
+                            direct2(r0, r1, layout.size)
                         }
                         _ => return Ok(self.stack_alloc(layout)),
                     },
@@ -273,7 +282,7 @@ impl X64SysvState {
         Place {
             size: layout.size,
             align: layout.align,
-            alloc: Allocation::Stack { offset },
+            alloc: direct1(Loc::Stack(offset), layout.size),
         }
     }
 }
@@ -299,18 +308,12 @@ impl<'a> X64SysPlanner<'a> {
                 0..=8 => Ok(Place {
                     size: ret.size,
                     align: ret.align,
-                    alloc: Allocation::Reg {
-                        regs: [Register::Rax, Register::default()],
-                        len: 1,
-                    },
+                    alloc: direct1(Loc::Reg(Register::Rax), ret.size),
                 }),
                 16 => Ok(Place {
                     size: ret.size,
                     align: ret.align,
-                    alloc: Allocation::Reg {
-                        regs: [Register::Rax, Register::Rdx],
-                        len: 2,
-                    },
+                    alloc: direct2(Register::Rax, Register::Rdx, ret.size),
                 }),
                 _ => {
                     bail!("Invalid int size:{}", ret.size)
@@ -323,10 +326,7 @@ impl<'a> X64SysPlanner<'a> {
                 Ok(Place {
                     size: ret.size,
                     align: ret.align,
-                    alloc: Allocation::Reg {
-                        regs: [Register::Xmm0, Register::default()],
-                        len: 1,
-                    },
+                    alloc: direct1(Loc::Reg(Register::Xmm0), ret.size),
                 })
             }
             // C语言不允许返回数组
@@ -338,31 +338,13 @@ impl<'a> X64SysPlanner<'a> {
             CTypeKind::Struct | CTypeKind::Union=> {
                 use X64StructClass::*;
                 let alloc = match classify(ret) {
-                    [Memory, _] | [_, Memory] => Allocation::Sret,
-                    [Integer, NoClass] => Allocation::Reg {
-                        regs: [Register::Rax, Register::default()],
-                        len: 1,
-                    },
-                    [Sse, NoClass] => Allocation::Reg {
-                        regs: [Register::Xmm0, Register::default()],
-                        len: 1,
-                    },
-                    [Integer, Integer] => Allocation::Reg {
-                        regs: [Register::Rax, Register::Rdx],
-                        len: 2,
-                    },
-                    [Integer, Sse] => Allocation::Reg {
-                        regs: [Register::Rax, Register::Xmm0],
-                        len: 2,
-                    },
-                    [Sse, Integer] => Allocation::Reg {
-                        regs: [Register::Xmm0, Register::Rax],
-                        len: 2,
-                    },
-                    [Sse, Sse] => Allocation::Reg {
-                        regs: [Register::Xmm0, Register::Xmm1],
-                        len: 2,
-                    },
+                    [Memory, _] | [_, Memory] => Allocation::Indirect(Loc::Reg(Register::Rdi)),
+                    [Integer, NoClass] => direct1(Loc::Reg(Register::Rax), ret.size),
+                    [Sse, NoClass] => direct1(Loc::Reg(Register::Xmm0), ret.size),
+                    [Integer, Integer] => direct2(Register::Rax, Register::Rdx, ret.size),
+                    [Integer, Sse] => direct2(Register::Rax, Register::Xmm0, ret.size),
+                    [Sse, Integer] => direct2(Register::Xmm0, Register::Rax, ret.size),
+                    [Sse, Sse] => direct2(Register::Xmm0, Register::Xmm1, ret.size),
                     [NoClass, NoClass] => Allocation::Void,
                     _ => bail!("Unsupported struct return: {:?}", ret),
                 };
@@ -381,7 +363,7 @@ impl<'a> X64SysPlanner<'a> {
         let ret= self.ret()?;
         // plan需要根据sret情况分配rdi
         let mut state = match ret.alloc{
-            Allocation::Sret => {
+            Allocation::Indirect(_) => {
                 X64SysvState::new_sret()
             }
             _ => {

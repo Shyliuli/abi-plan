@@ -97,30 +97,50 @@ typedef struct CFunc {
   struct CType ret;
 } CFunc;
 
+typedef enum Loc_Tag {
+  Loc_Reg,
+  Loc_Stack,
+} Loc_Tag;
+
+typedef struct Loc {
+  Loc_Tag tag;
+  union {
+    struct {
+      enum Register reg;
+    };
+    struct {
+      uintptr_t stack;
+    };
+  };
+} Loc;
+
+typedef struct Piece {
+  struct Loc loc;
+  uintptr_t offset;
+  uintptr_t size;
+} Piece;
+
 /**
- * 分配方式：寄存器、栈或 sret。
+ * 分配方式：无、按值直传（1~2 块）或按引用间接传。
  */
 typedef enum Allocation_Tag {
   Allocation_Void,
-  Allocation_Reg,
-  Allocation_Stack,
-  Allocation_Sret,
+  Allocation_Direct,
+  Allocation_Indirect,
 } Allocation_Tag;
 
-typedef struct Allocation_Reg_Body {
-  enum Register regs[2];
+typedef struct Allocation_Direct_Body {
+  struct Piece pieces[2];
   uint8_t len;
-} Allocation_Reg_Body;
-
-typedef struct Allocation_Stack_Body {
-  uintptr_t offset;
-} Allocation_Stack_Body;
+} Allocation_Direct_Body;
 
 typedef struct Allocation {
   Allocation_Tag tag;
   union {
-    Allocation_Reg_Body reg;
-    Allocation_Stack_Body stack;
+    Allocation_Direct_Body direct;
+    struct {
+      struct Loc indirect;
+    };
   };
 } Allocation;
 

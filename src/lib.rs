@@ -5,7 +5,7 @@ use std::io::Write;
 mod datastruct;
 mod x86_64_sysv;
 
-pub use datastruct::{Allocation, CFunc, CallPlan, CType, Place, Register};
+pub use datastruct::{Allocation, CFunc, CallPlan, CType, Loc, Piece, Place, Register};
 use x86_64_sysv::X86_64SysvBackend;
 
 use crate::datastruct::Backend;

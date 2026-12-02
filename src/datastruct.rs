@@ -78,12 +78,36 @@ impl Default for Register {
 
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
-/// 分配方式：寄存器、栈或 sret。
+pub enum Loc {
+    Reg(Register),
+    Stack(usize),
+}
+
+#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+pub struct Piece {
+    pub loc: Loc,
+    pub offset: usize,
+    pub size: usize,
+}
+
+impl Default for Piece {
+    fn default() -> Self {
+        Self {
+            loc: Loc::Reg(Register::default()),
+            offset: 0,
+            size: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+/// 分配方式：无、按值直传（1~2 块）或按引用间接传。
 pub enum Allocation {
     Void,
-    Reg { regs: [Register; 2], len: u8 },
-    Stack { offset: usize },
-    Sret,
+    Direct { pieces: [Piece; 2], len: u8 },
+    Indirect(Loc),
 }
 
 #[derive(Debug, Clone, Copy)]
