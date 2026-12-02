@@ -31,14 +31,14 @@ impl From<Loong64Register> for Register {
 
 
 
-// Loong64 SysV ABI 后端。
-pub(crate) struct Loong64SysvBackend {
+// Loong64 Lp64d ABI 后端。
+pub(crate) struct LoongArch64Lp64dBackend {
     //loongarch64
 }
 
 
-impl Backend for Loong64SysvBackend {
+impl Backend for LoongArch64Lp64dBackend {
     fn gen_plan(_args: &[Layout], _ret: Option<&Layout>) -> Result<(Place, Vec<Place>, usize)> {
-        todo!("loongarch64_sysv")
+        
     }
 }
