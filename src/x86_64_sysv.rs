@@ -1,27 +1,8 @@
-// TODO: 感觉可以优化一下啊，现在变成一个笛卡儿积了
-// 是不是比如Int也可以塞到class里面？
 use anyhow::*;
 
 use crate::datastruct::{
     Allocation, Backend, CType, CTypeKind, Layout, Loc, Piece, Place, Register, align_up,
 };
-
-fn direct1(loc: Loc, size: usize) -> Allocation {
-    Allocation::Direct {
-        pieces: [Piece { loc, offset: 0, size }, Piece::default()],
-        len: 1,
-    }
-}
-
-fn direct2(r0: X64Register, r1: X64Register, total_size: usize) -> Allocation {
-    Allocation::Direct {
-        pieces: [
-            Piece { loc: Loc::Reg(r0.into()), offset: 0, size: 8 },
-            Piece { loc: Loc::Reg(r1.into()), offset: 8, size: total_size - 8 },
-        ],
-        len: 2,
-    }
-}
 
 /// x86-64 SysV ABI 后端。
 pub(crate) struct X86_64SysvBackend {
@@ -88,6 +69,7 @@ enum X64StructClass {
     Sse,
     Memory,
 }
+use X64StructClass::*;
 // x64Struct的合并规则
 fn merge_class(a: X64StructClass, b: X64StructClass) -> X64StructClass {
     match (a, b) {
@@ -102,7 +84,7 @@ fn merge_class(a: X64StructClass, b: X64StructClass) -> X64StructClass {
     }
 }
 // 遍历结构体，获取sub_layout的Class
-// 
+//
 fn walk(layout: &Layout, offset: usize, classes: &mut [X64StructClass; 2]) {
     //空结构体类型, 什么都不要做，已经是0初始化了，在递归中如果写入两个NoClass会覆盖
     if layout.size == 0 {
@@ -170,7 +152,7 @@ impl X64SysvState {
             stack_offset: 0,
         }
     }
-    pub fn new_sret()->Self{
+    pub fn new_sret() -> Self {
         // Sret 情况下，跳过%rdi
         Self {
             reg: 1,
@@ -179,121 +161,69 @@ impl X64SysvState {
         }
     }
     pub fn alloc(&mut self, layout: &Layout) -> Result<Place> {
-        match layout.kind {
-            CTypeKind::Int => match layout.size {
-                0..=8 => {
-                    if let Some(&reg) = X86_64_SYSV_INT_REG.get(self.reg) {
-                        self.reg += 1;
-                        return Ok(Place {
-                            size: layout.size,
-                            align: layout.align,
-                            alloc: direct1(Loc::Reg(reg.into()), layout.size),
-                        });
-                    } else {
-                        Ok(self.stack_alloc(layout))
-                    }
-                }
-                16 => {
-                    if let Some(&[r0, r1]) = X86_64_SYSV_INT_REG.get(self.reg..self.reg + 2) {
-                        self.reg += 2;
-                        return Ok(Place {
-                            size: layout.size,
-                            align: layout.align,
-                            alloc: direct2(r0, r1, layout.size),
-                        });
-                    } else {
-                        Ok(self.stack_alloc(layout))
-                    }
-                }
-                _ => bail!("Invalid int size {}", layout.size),
-            },
-            CTypeKind::Float => match layout.size {
-                0..=8 => {
-                    if let Some(&reg) = X86_64_SYSV_XMM_REG.get(self.xmm_reg) {
-                        self.xmm_reg += 1;
-                        Ok(Place {
-                            size: layout.size,
-                            align: layout.align,
-                            alloc: direct1(Loc::Reg(reg.into()), layout.size),
-                        })
-                    } else {
-                        Ok(self.stack_alloc(layout))
-                    }
-                }
-                _ => bail!("Unsupported float size {}", layout.size),
-            },
-            CTypeKind::Array => {
-                // 数组退化为指针->int64
-                self.alloc(&Layout::from(CType::Int { len: 8 }))
-            }
-            CTypeKind::Struct | CTypeKind::Union => {
-                use X64StructClass::*;
-                let alloc = match classify(layout) {
-                    // Memory: stack
-                    [Memory, _] | [_, Memory] => return Ok(self.stack_alloc(layout)),
-                    // 一个整数/浮点
-                    [Integer, NoClass] => match X86_64_SYSV_INT_REG.get(self.reg) {
-                        Some(&r0) => {
-                            self.reg += 1;
-                            direct1(Loc::Reg(r0.into()), layout.size)
-                        }
-                        None => return Ok(self.stack_alloc(layout)),
-                    },
-                    [Sse, NoClass] => match X86_64_SYSV_XMM_REG.get(self.xmm_reg) {
-                        Some(&r0) => {
-                            self.xmm_reg += 1;
-                            direct1(Loc::Reg(r0.into()), layout.size)
-                        }
-                        None => return Ok(self.stack_alloc(layout)),
-                    },
-                    // 2个整数/浮点(不能一个在寄存器一个在栈！)
-                    [Integer, Integer] => match X86_64_SYSV_INT_REG.get(self.reg..self.reg + 2) {
-                        Some(&[r0, r1]) => {
-                            self.reg += 2;
-                            direct2(r0, r1, layout.size)
-                        }
-                        _ => return Ok(self.stack_alloc(layout)),
-                    },
-                    [Sse, Sse] => match X86_64_SYSV_XMM_REG.get(self.xmm_reg..self.xmm_reg + 2) {
-                        Some(&[r0, r1]) => {
-                            self.xmm_reg += 2;
-                            direct2(r0, r1, layout.size)
-                        }
-                        _ => return Ok(self.stack_alloc(layout)),
-                    },
-                    // 整数浮点混合
-                    [Integer, Sse] => match (
-                        X86_64_SYSV_INT_REG.get(self.reg),
-                        X86_64_SYSV_XMM_REG.get(self.xmm_reg),
-                    ) {
-                        (Some(&r0), Some(&r1)) => {
-                            self.reg += 1;
-                            self.xmm_reg += 1;
-                            direct2(r0, r1, layout.size)
-                        }
-                        _ => return Ok(self.stack_alloc(layout)),
-                    },
-                    [Sse, Integer] => match (
-                        X86_64_SYSV_XMM_REG.get(self.xmm_reg),
-                        X86_64_SYSV_INT_REG.get(self.reg),
-                    ) {
-                        (Some(&r0), Some(&r1)) => {
-                            self.xmm_reg += 1;
-                            self.reg += 1;
-                            direct2(r0, r1, layout.size)
-                        }
-                        _ => return Ok(self.stack_alloc(layout)),
-                    },
-                    [NoClass, NoClass] => Allocation::Void,
-                    _ => bail!("Unsupported struct in alloc: {:?}", layout),
-                };
-                Ok(Place {
-                    size: layout.size,
-                    align: layout.align,
-                    alloc,
-                })
-            }
+        // 数组形参退化为指针(int64)
+        if layout.kind == CTypeKind::Array {
+            return self.alloc(&Layout::from(CType::Int { len: 8 }));
         }
+
+        let classes = classify(layout);
+        // Memory:
+        if classes.contains(&Memory) {
+            return Ok(self.stack_alloc(layout));
+        }
+
+        // 这里需要一个临时寄存器副本
+        // 临时寄存器允许我们在match到一半的时候回退并使用stack_alloc(对于例如{int，int}但是只有一个寄存器时)
+        let mut reg = self.reg;
+        let mut xmm = self.xmm_reg;
+        let mut pieces = [Piece::default(); 2];
+        let mut len = 0;
+
+        for (i, class) in classes.into_iter().enumerate() {
+            let loc = match class {
+                NoClass => continue,
+                // 整数
+                Integer => {
+                    let Some(&r) = X86_64_SYSV_INT_REG.get(reg) else {
+                        return Ok(self.stack_alloc(layout));
+                    };
+                    reg += 1;
+                    Loc::Reg(r.into())
+                }
+                // 浮点
+                Sse => {
+                    let Some(&r) = X86_64_SYSV_XMM_REG.get(xmm) else {
+                        return Ok(self.stack_alloc(layout));
+                    };
+                    xmm += 1;
+                    Loc::Reg(r.into())
+                }
+                Memory => unreachable!(),
+            };
+            pieces[len] = Piece {
+                loc,
+                offset: i * 8,
+                size: (layout.size - i * 8).min(8),
+            };
+            len += 1;
+        }
+        // 应用临时寄存器修改
+        self.reg = reg;
+        self.xmm_reg = xmm;
+
+        let alloc = if len == 0 {
+            Allocation::Void
+        } else {
+            Allocation::Direct {
+                pieces,
+                len: len as u8,
+            }
+        };
+        Ok(Place {
+            size: layout.size,
+            align: layout.align,
+            alloc,
+        })
     }
     fn stack_alloc(&mut self, layout: &Layout) -> Place {
         let align = layout.align.max(8);
@@ -302,7 +232,13 @@ impl X64SysvState {
         Place {
             size: layout.size,
             align: layout.align,
-            alloc: direct1(Loc::Stack(offset), layout.size),
+            alloc: Allocation::Direct {
+                pieces: [
+                    Piece { loc: Loc::Stack(offset), offset: 0, size: layout.size },
+                    Piece::default(),
+                ],
+                len: 1,
+            },
         }
     }
 }
@@ -323,61 +259,51 @@ impl<'a> X64SysPlanner<'a> {
                 alloc: Allocation::Void,
             });
         };
-        match ret.kind {
-            CTypeKind::Int => match ret.size {
-                0..=8 => Ok(Place {
-                    size: ret.size,
-                    align: ret.align,
-                    alloc: direct1(Loc::Reg(X64Register::Rax.into()), ret.size),
-                }),
-                16 => Ok(Place {
-                    size: ret.size,
-                    align: ret.align,
-                    alloc: direct2(X64Register::Rax, X64Register::Rdx, ret.size),
-                }),
-                _ => {
-                    bail!("Invalid int size:{}", ret.size)
-                }
-            },
-            CTypeKind::Float => {
-                if ret.size > 16 {
-                    bail!("Invalid float size:{}", ret.size)
-                }
-                Ok(Place {
-                    size: ret.size,
-                    align: ret.align,
-                    alloc: direct1(Loc::Reg(X64Register::Xmm0.into()), ret.size),
-                })
-            }
-            // C语言不允许返回数组
-            CTypeKind::Array => {
-                bail!("Array is not allowed to return")
-            }
-            // Union: Union在classify中和struct相同
-            // 因为它等效于offset均为0的结构体
-            CTypeKind::Struct | CTypeKind::Union=> {
-                use X64StructClass::*;
-                let alloc = match classify(ret) {
-                    [Memory, _] | [_, Memory] => {
-                        Allocation::Indirect(Loc::Reg(X64Register::Rdi.into()))
-                    }
-                    [Integer, NoClass] => direct1(Loc::Reg(X64Register::Rax.into()), ret.size),
-                    [Sse, NoClass] => direct1(Loc::Reg(X64Register::Xmm0.into()), ret.size),
-                    [Integer, Integer] => direct2(X64Register::Rax, X64Register::Rdx, ret.size),
-                    [Integer, Sse] => direct2(X64Register::Rax, X64Register::Xmm0, ret.size),
-                    [Sse, Integer] => direct2(X64Register::Xmm0, X64Register::Rax, ret.size),
-                    [Sse, Sse] => direct2(X64Register::Xmm0, X64Register::Xmm1, ret.size),
-                    [NoClass, NoClass] => Allocation::Void,
-                    _ => bail!("Unsupported struct return: {:?}", ret),
-                };
-                Ok(Place {
-                    size: ret.size,
-                    align: ret.align,
-                    alloc,
-                })
-            }
-            
+        if ret.kind == CTypeKind::Array {
+            bail!("Array is not allowed to return");
         }
+
+        use X64StructClass::*;
+        let classes = classify(ret);
+        if classes.contains(&Memory) {
+            return Ok(Place {
+                size: ret.size,
+                align: ret.align,
+                alloc: Allocation::Indirect(Loc::Reg(X64Register::Rdi.into())),
+            });
+        }
+
+        const RET_INT_REG: [X64Register; 2] = [X64Register::Rax, X64Register::Rdx];
+        const RET_XMM_REG: [X64Register; 2] = [X64Register::Xmm0, X64Register::Xmm1];
+        let (mut reg, mut xmm) = (0, 0);
+        let mut pieces = [Piece::default(); 2];
+        let mut len = 0;
+
+        for (i, class) in classes.into_iter().enumerate() {
+            let loc = match class {
+                NoClass => continue,
+                Integer => {
+                    let r = RET_INT_REG[reg];
+                    reg += 1;
+                    Loc::Reg(r.into())
+                }
+                Sse => {
+                    let r = RET_XMM_REG[xmm];
+                    xmm += 1;
+                    Loc::Reg(r.into())
+                }
+                Memory => unreachable!(),
+            };
+            pieces[len] = Piece { loc, offset: i * 8, size: (ret.size - i * 8).min(8) };
+            len += 1;
+        }
+
+        let alloc = if len == 0 {
+            Allocation::Void
+        } else {
+            Allocation::Direct { pieces, len: len as u8 }
+        };
+        Ok(Place { size: ret.size, align: ret.align, alloc })
     }
     // 返回ret类型和栈
 
