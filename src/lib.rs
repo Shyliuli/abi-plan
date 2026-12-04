@@ -4,13 +4,21 @@ use core::{ptr, slice};
 use std::io::Write;
 
 mod datastruct;
-mod loongarch64_sysv;
+mod loongarch64_lp64d;
 mod x86_64_sysv;
-pub use datastruct::{Allocation, CFunc, CallPlan, CType, Loc, Piece, Place, Register};
-pub use loongarch64_sysv::Loong64Register;
-pub use x86_64_sysv::X64Register;
+pub use datastruct::{Allocation, CFunc, CType, CallPlan, Loc, Piece, Place, Register};
 use datastruct::{Backend, Layout};
+pub use loongarch64_lp64d::Loong64Register;
+use loongarch64_lp64d::LoongArch64Lp64dBackend;
+pub use x86_64_sysv::X64Register;
 use x86_64_sysv::X86_64SysvBackend;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ABI {
+    X86_64Sysv = 0,
+    LoongArch64Lp64d = 1,
+}
 
 unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
@@ -44,10 +52,18 @@ fn run_backend<B: Backend>(f: CFunc, p: *mut CallPlan) -> i32 {
         unsafe { slice::from_raw_parts(f.args, f.args_len as usize) }
     }
     .iter()
-    .map(|i| Layout::from(*i))
+    .map(|i| match *i {
+        // C 数组形参退化为指针
+        CType::Array { .. } => Layout::from(CType::Int { len: 8 }),
+        t => Layout::from(t),
+    })
     .collect();
     let ret_layout = match f.ret {
         CType::Void => None,
+        CType::Array { .. } => {
+            set_error(format_args!("Array is not allowed to return"));
+            return -1;
+        }
         t => Some(Layout::from(t)),
     };
     match B::gen_plan(&args, ret_layout.as_ref()) {
@@ -83,6 +99,9 @@ pub extern "C" fn abi_plan_error() -> *const c_char {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn abi_plan_gen(f: CFunc, p: *mut CallPlan) -> i32 {
-    run_backend::<X86_64SysvBackend>(f, p)
+pub extern "C" fn abi_plan_gen(abi: ABI, f: CFunc, p: *mut CallPlan) -> i32 {
+    match abi {
+        ABI::X86_64Sysv => run_backend::<X86_64SysvBackend>(f, p),
+        ABI::LoongArch64Lp64d => run_backend::<LoongArch64Lp64dBackend>(f, p),
+    }
 }

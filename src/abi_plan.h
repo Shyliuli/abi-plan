@@ -3,6 +3,20 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+enum ABI
+#if __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // __STDC_VERSION__ >= 202311L
+ {
+  ABI_X86_64Sysv = 0,
+  ABI_LoongArch64Lp64d = 1,
+};
+#if __STDC_VERSION__ >= 202311L
+typedef enum ABI ABI;
+#else
+typedef uint32_t ABI;
+#endif // __STDC_VERSION__ >= 202311L
+
 enum X64Register
 #if __STDC_VERSION__ >= 202311L
   : uint32_t
@@ -200,4 +214,4 @@ typedef struct CallPlan {
 
 const char *abi_plan_error(void);
 
-int32_t abi_plan_gen(struct CFunc f, struct CallPlan *p);
+int32_t abi_plan_gen(ABI abi, struct CFunc f, struct CallPlan *p);

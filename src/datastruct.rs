@@ -11,6 +11,7 @@ pub(crate) fn align_up(val: usize, align: usize) -> usize {
 /// CFunc C 函数声明。
 ///
 /// - `args` 参数列表，`args_len` 为其长度，`ret` 为返回值类型。
+///
 /// 由外部程序构造后作为请求发送。
 pub struct CFunc {
     pub args: *mut CType,
@@ -114,13 +115,25 @@ pub(crate) struct Layout {
     pub(crate) kind: CTypeKind,
 }
 impl Layout {
-    pub fn new(kind: CTypeKind) -> Self {
-        Layout {
-            size: 0,
-            align: 0,
-            offset: Vec::new(),
-            sub_layout: Vec::new(),
-            kind,
+    pub(crate) fn direct1(&self, p0: Piece) -> Place {
+        Place {
+            size: self.size,
+            align: self.align,
+            alloc: Allocation::Direct {
+                pieces: [p0, Piece::default()],
+                len: 1,
+            },
+        }
+    }
+
+    pub(crate) fn direct2(&self, p0: Piece, p1: Piece) -> Place {
+        Place {
+            size: self.size,
+            align: self.align,
+            alloc: Allocation::Direct {
+                pieces: [p0, p1],
+                len: 2,
+            },
         }
     }
 }

@@ -1,7 +1,7 @@
 use anyhow::*;
 
 use crate::datastruct::{
-    Allocation, Backend, CType, CTypeKind, Layout, Loc, Piece, Place, Register, align_up,
+    Allocation, Backend, CTypeKind, Layout, Loc, Piece, Place, Register, align_up,
 };
 
 /// x86-64 SysV ABI 后端。
@@ -96,16 +96,16 @@ fn walk(layout: &Layout, offset: usize, classes: &mut [X64StructClass; 2]) {
             // 按照eightbyte/8得到class
             // class则按照类型将同一个eightbyte 之前的classes(比如一个float 一个inr)
             //(之前就是SSE，这里变成merge_class(SSE,Int))
-            for i in (offset / 8)..=((offset + layout.size - 1) / 8) {
-                classes[i] = merge_class(classes[i], X64StructClass::Integer);
+            for c in &mut classes[(offset / 8)..=((offset + layout.size - 1) / 8)] {
+                *c = merge_class(*c, X64StructClass::Integer);
             }
         }
         CTypeKind::Float => {
             if layout.size > 8 {
                 todo!("x87 / long double");
             }
-            for i in (offset / 8)..=((offset + layout.size - 1) / 8) {
-                classes[i] = merge_class(classes[i], X64StructClass::Sse);
+            for c in &mut classes[(offset / 8)..=((offset + layout.size - 1) / 8)] {
+                *c = merge_class(*c, X64StructClass::Sse);
             }
         }
         CTypeKind::Struct => {
@@ -161,11 +161,6 @@ impl X64SysvState {
         }
     }
     pub fn alloc(&mut self, layout: &Layout) -> Result<Place> {
-        // 数组形参退化为指针(int64)
-        if layout.kind == CTypeKind::Array {
-            return self.alloc(&Layout::from(CType::Int { len: 8 }));
-        }
-
         let classes = classify(layout);
         // Memory:
         if classes.contains(&Memory) {
@@ -229,17 +224,11 @@ impl X64SysvState {
         let align = layout.align.max(8);
         let offset = align_up(self.stack_offset, align);
         self.stack_offset = offset + align_up(layout.size, 8);
-        Place {
+        layout.direct1(Piece {
+            loc: Loc::Stack(offset),
+            offset: 0,
             size: layout.size,
-            align: layout.align,
-            alloc: Allocation::Direct {
-                pieces: [
-                    Piece { loc: Loc::Stack(offset), offset: 0, size: layout.size },
-                    Piece::default(),
-                ],
-                len: 1,
-            },
-        }
+        })
     }
 }
 pub(crate) struct X64SysPlanner<'a> {
@@ -255,13 +244,10 @@ impl<'a> X64SysPlanner<'a> {
         let Some(ret) = self.ret else {
             return Ok(Place {
                 size: 0,
-                align: 0,
+                align: 1,
                 alloc: Allocation::Void,
             });
         };
-        if ret.kind == CTypeKind::Array {
-            bail!("Array is not allowed to return");
-        }
 
         use X64StructClass::*;
         let classes = classify(ret);
