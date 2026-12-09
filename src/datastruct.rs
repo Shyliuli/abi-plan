@@ -46,12 +46,18 @@ pub struct CallPlan {
     pub args_len: usize,
     pub stack_size: usize,
 }
+impl CallPlan {
+    pub fn get_args(plan: &CallPlan) -> &[Place] {
+        if plan.args_len == 0 {
+            &[]
+        } else {
+            assert!(!plan.args.is_null());
+            unsafe { core::slice::from_raw_parts(plan.args, plan.args_len) }
+        }
+    }
+}
 
 pub type Register = u32;
-
-
-
-
 
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
