@@ -36,11 +36,11 @@ pub enum CType {
     Union { ptr: *mut CType, len: usize },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 #[repr(C)]
 /// 调用计划，作为 abi_plan 库的计算结果，指导外部程序进行 ABI lowering。
 ///
-/// `args` 由 malloc 分配，用完后通过 `free_plan` 释放。
+/// `args` 由 malloc 分配，Rust 侧离开作用域自动释放，C 侧通过 `abi_plan_free` 释放。
 pub struct CallPlan {
     pub ret: Place,
     pub args: *mut Place,
@@ -55,8 +55,18 @@ impl CallPlan {
             unsafe { core::slice::from_raw_parts(self.args, self.args_len) }
         }
     }
-    pub fn free(&self){
-        unsafe{free(self.args.cast())};
+    pub fn free(&mut self) {
+        if !self.args.is_null() {
+            unsafe { free(self.args.cast()) };
+            self.args = core::ptr::null_mut();
+            self.args_len = 0;
+        }
+    }
+}
+
+impl Drop for CallPlan {
+    fn drop(&mut self) {
+        self.free();
     }
 }
 

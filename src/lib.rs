@@ -78,12 +78,15 @@ fn run_backend<B: Backend>(f: CFunc, p: *mut CallPlan) -> i32 {
                 raw
             };
             unsafe {
-                *p = CallPlan {
-                    ret,
-                    args: args_ptr,
-                    args_len: places.len(),
-                    stack_size,
-                };
+                ptr::write(
+                    p,
+                    CallPlan {
+                        ret,
+                        args: args_ptr,
+                        args_len: places.len(),
+                        stack_size,
+                    },
+                );
             }
             0
         }
@@ -108,9 +111,9 @@ pub extern "C" fn abi_plan_gen(abi: ABI, f: CFunc, p: *mut CallPlan) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern  "C" fn abi_plan_free(p: *mut CallPlan){
-    if p.is_null(){
+pub extern "C" fn abi_plan_free(p: *mut CallPlan) {
+    if p.is_null() {
         return;
     }
-    unsafe{p.as_ref().unwrap().free();}
+    unsafe { (*p).free() };
 }
