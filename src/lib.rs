@@ -22,6 +22,7 @@ pub enum ABI {
 
 unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
+    fn free(ptr: *mut c_void);
 }
 
 thread_local! {
@@ -104,4 +105,12 @@ pub extern "C" fn abi_plan_gen(abi: ABI, f: CFunc, p: *mut CallPlan) -> i32 {
         ABI::X86_64Sysv => run_backend::<X86_64SysvBackend>(f, p),
         ABI::LoongArch64Lp64d => run_backend::<LoongArch64Lp64dBackend>(f, p),
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern  "C" fn abi_plan_free(p: *mut CallPlan){
+    if p.is_null(){
+        return;
+    }
+    unsafe{p.as_ref().unwrap().free();}
 }

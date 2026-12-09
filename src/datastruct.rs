@@ -1,5 +1,6 @@
 use anyhow::*;
 use core::slice;
+use crate::free;
 #[inline]
 pub(crate) fn align_up(val: usize, align: usize) -> usize {
     assert!(align.is_power_of_two());
@@ -53,6 +54,9 @@ impl CallPlan {
         } else {
             unsafe { core::slice::from_raw_parts(self.args, self.args_len) }
         }
+    }
+    pub fn free(&self){
+        unsafe{free(self.args.cast())};
     }
 }
 
