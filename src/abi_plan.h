@@ -137,6 +137,7 @@ typedef struct CType {
  * CFunc C 函数声明。
  *
  * - `args` 参数列表，`args_len` 为其长度，`ret` 为返回值类型。
+ *
  * 由外部程序构造后作为请求发送。
  */
 typedef struct CFunc {
@@ -212,6 +213,10 @@ typedef struct CallPlan {
   uintptr_t stack_size;
 } CallPlan;
 
+extern void free(void *ptr);
+
 const char *abi_plan_error(void);
 
 int32_t abi_plan_gen(ABI abi, struct CFunc f, struct CallPlan *p);
+
+void abi_plan_free(struct CallPlan *p);
