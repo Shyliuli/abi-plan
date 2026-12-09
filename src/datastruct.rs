@@ -47,11 +47,11 @@ pub struct CallPlan {
     pub stack_size: usize,
 }
 impl CallPlan {
-    pub fn get_args(plan: &CallPlan) -> &[Place] {
-        if plan.args_len == 0 {
+    pub fn get_args(&self) -> &[Place] {
+        if self.args_len == 0 {
             &[]
         } else {
-            unsafe { core::slice::from_raw_parts(plan.args, plan.args_len) }
+            unsafe { core::slice::from_raw_parts(self.args, self.args_len) }
         }
     }
 }
