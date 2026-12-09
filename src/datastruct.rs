@@ -51,7 +51,6 @@ impl CallPlan {
         if plan.args_len == 0 {
             &[]
         } else {
-            assert!(!plan.args.is_null());
             unsafe { core::slice::from_raw_parts(plan.args, plan.args_len) }
         }
     }
