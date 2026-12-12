@@ -17,6 +17,21 @@ typedef enum ABI ABI;
 typedef uint32_t ABI;
 #endif // __STDC_VERSION__ >= 202311L
 
+enum Ext
+#if __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // __STDC_VERSION__ >= 202311L
+ {
+  Ext_None = 0,
+  Ext_Sext,
+  Ext_Zext,
+};
+#if __STDC_VERSION__ >= 202311L
+typedef enum Ext Ext;
+#else
+typedef uint32_t Ext;
+#endif // __STDC_VERSION__ >= 202311L
+
 enum X64Register
 #if __STDC_VERSION__ >= 202311L
   : uint32_t
@@ -101,6 +116,7 @@ typedef uint32_t CType_Tag;
 
 typedef struct CType_Int_Body {
   uintptr_t len;
+  bool signed_;
 } CType_Int_Body;
 
 typedef struct CType_Float_Body {
@@ -169,6 +185,7 @@ typedef struct Piece {
   struct Loc loc;
   uintptr_t offset;
   uintptr_t size;
+  Ext ext;
 } Piece;
 
 /**
@@ -204,7 +221,7 @@ typedef struct Place {
 /**
  * 调用计划，作为 abi_plan 库的计算结果，指导外部程序进行 ABI lowering。
  *
- * `args` 由 malloc 分配，用完后通过 `free_plan` 释放。
+ * `args` 由 malloc 分配，Rust 侧离开作用域自动释放，C 侧通过 `abi_plan_free` 释放。
  */
 typedef struct CallPlan {
   struct Place ret;

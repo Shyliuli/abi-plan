@@ -1,7 +1,7 @@
 use anyhow::*;
 
 use crate::datastruct::{
-    Allocation, Backend, CTypeKind, Layout, Loc, Piece, Place, Register, align_up,
+    Allocation, Backend, CTypeKind, Ext, Layout, Loc, Piece, Place, Register, align_up,
 };
 
 /// x86-64 SysV ABI 后端。
@@ -91,7 +91,7 @@ fn walk(layout: &Layout, offset: usize, classes: &mut [X64StructClass; 2]) {
         return;
     }
     match layout.kind {
-        CTypeKind::Int => {
+        CTypeKind::Int { .. } => {
             // 一个字段的字节[offset, offset + size - 1]
             // 按照eightbyte/8得到class
             // class则按照类型将同一个eightbyte 之前的classes(比如一个float 一个inr)
@@ -199,6 +199,7 @@ impl X64SysvState {
                 loc,
                 offset: i * 8,
                 size: (layout.size - i * 8).min(8),
+                ext: Ext::None,
             };
             len += 1;
         }
@@ -228,6 +229,7 @@ impl X64SysvState {
             loc: Loc::Stack(offset),
             offset: 0,
             size: layout.size,
+            ext: Ext::None,
         })
     }
 }
@@ -280,7 +282,12 @@ impl<'a> X64SysPlanner<'a> {
                 }
                 Memory => unreachable!(),
             };
-            pieces[len] = Piece { loc, offset: i * 8, size: (ret.size - i * 8).min(8) };
+            pieces[len] = Piece {
+                loc,
+                offset: i * 8,
+                size: (ret.size - i * 8).min(8),
+                ext: Ext::None,
+            };
             len += 1;
         }
 

@@ -1,7 +1,7 @@
 use anyhow::Result;
 
 use crate::{
-    Piece,
+    Ext, Piece,
     datastruct::{Allocation, Backend, CTypeKind, Layout, Loc, Place, Register, align_up},
 };
 
@@ -81,6 +81,16 @@ impl Loong64State {
         offset
     }
 }
+fn int_ext(size: usize, signed: bool) -> Ext {
+    match size {
+        1..4 if signed => Ext::Sext,
+        1..4 => Ext::Zext,
+        // loongarch64 4位长强制符号拓展.
+        4 => Ext::Sext,
+        _ => Ext::None,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Field {
     offset: usize,
@@ -89,7 +99,7 @@ struct Field {
 enum FpClass {
     OneFloat(Field),
     TwoFloats(Field, Field),
-    FloatAndInt { fp: Field, int: Field },
+    FloatAndInt { fp: Field, int: Field, int_signed: bool },
 }
 // 将聚合类型展平为字段集合，保留每个字段相对于 layout 的偏移。
 // 零大小类型返回空 Vec，Union 返回 None。
@@ -98,7 +108,7 @@ fn flatten(layout: &Layout) -> Option<Vec<(CTypeKind, Field)>> {
         return Some(Vec::new());
     }
     match layout.kind {
-        CTypeKind::Int | CTypeKind::Float => (layout.size <= 8).then(|| {
+        CTypeKind::Int { .. } | CTypeKind::Float => (layout.size <= 8).then(|| {
             vec![(
                 layout.kind,
                 Field {
@@ -145,9 +155,13 @@ fn classify_fp(layout: &Layout) -> Option<FpClass> {
         CTypeKind::Struct if layout.size <= 16 => match flatten(layout)?.as_slice() {
             [(CTypeKind::Float, f)] => Some(FpClass::OneFloat(*f)),
             [(CTypeKind::Float, f1), (CTypeKind::Float, f2)] => Some(FpClass::TwoFloats(*f1, *f2)),
-            [(CTypeKind::Float, fp), (CTypeKind::Int, int)]
-            | [(CTypeKind::Int, int), (CTypeKind::Float, fp)] => {
-                Some(FpClass::FloatAndInt { fp: *fp, int: *int })
+            [(CTypeKind::Float, fp), (CTypeKind::Int { signed }, int)]
+            | [(CTypeKind::Int { signed }, int), (CTypeKind::Float, fp)] => {
+                Some(FpClass::FloatAndInt {
+                    fp: *fp,
+                    int: *int,
+                    int_signed: *signed,
+                })
             }
             _ => None,
         },
@@ -162,6 +176,7 @@ fn try_alloc_fp(fp: FpClass, layout: &Layout, state: &mut Loong64State) -> Optio
                 loc: Loc::Reg(r.into()),
                 offset: f.offset,
                 size: f.size,
+                ext: Ext::None,
             })
         }),
         FpClass::TwoFloats(f1, f2) => {
@@ -177,15 +192,17 @@ fn try_alloc_fp(fp: FpClass, layout: &Layout, state: &mut Loong64State) -> Optio
                     loc: Loc::Reg(r1.into()),
                     offset: f1.offset,
                     size: f1.size,
+                    ext: Ext::None,
                 },
                 Piece {
                     loc: Loc::Reg(r2.into()),
                     offset: f2.offset,
                     size: f2.size,
+                    ext: Ext::None,
                 },
             ))
         }
-        FpClass::FloatAndInt { fp, int } => {
+        FpClass::FloatAndInt { fp, int, int_signed } => {
             if state.far_remain() < 1 || state.gar_remain() < 1 {
                 return None;
             }
@@ -196,11 +213,13 @@ fn try_alloc_fp(fp: FpClass, layout: &Layout, state: &mut Loong64State) -> Optio
                 loc: Loc::Reg(rf.into()),
                 offset: fp.offset,
                 size: fp.size,
+                ext: Ext::None,
             };
             let pi = Piece {
                 loc: Loc::Reg(ri.into()),
                 offset: int.offset,
                 size: int.size,
+                ext: int_ext(int.size, int_signed),
             };
             let (p0, p1) = if fp.offset < int.offset {
                 (pf, pi)
@@ -224,10 +243,15 @@ fn alloc_general(layout: &Layout, state: &mut Loong64State) -> Place {
                 Some(r) => Loc::Reg(r.into()),
                 None => Loc::Stack(state.get_stack(layout.size, layout.align)),
             };
+            let ext = match layout.kind {
+                CTypeKind::Int { signed } => int_ext(layout.size, signed),
+                _ => Ext::None,
+            };
             layout.direct1(Piece {
                 loc,
                 offset: 0,
                 size: layout.size,
+                ext,
             })
         }
         9..=16 => match state.gar_remain() {
@@ -239,11 +263,13 @@ fn alloc_general(layout: &Layout, state: &mut Loong64State) -> Place {
                         loc: Loc::Reg(r0.into()),
                         offset: 0,
                         size: 8,
+                        ext: Ext::None,
                     },
                     Piece {
                         loc: Loc::Reg(r1.into()),
                         offset: 8,
                         size: layout.size - 8,
+                        ext: Ext::None,
                     },
                 )
             }
@@ -256,11 +282,13 @@ fn alloc_general(layout: &Layout, state: &mut Loong64State) -> Place {
                         loc: Loc::Reg(r0.into()),
                         offset: 0,
                         size: 8,
+                        ext: Ext::None,
                     },
                     Piece {
                         loc: Loc::Stack(off),
                         offset: 8,
                         size: layout.size - 8,
+                        ext: Ext::None,
                     },
                 )
             }
@@ -270,6 +298,7 @@ fn alloc_general(layout: &Layout, state: &mut Loong64State) -> Place {
                     loc: Loc::Stack(off),
                     offset: 0,
                     size: layout.size,
+                    ext: Ext::None,
                 })
             }
         },

@@ -27,7 +27,7 @@ pub struct CFunc {
 /// 指针类型用 `Int { len: 8, .. }` 表示；`Void` 用于返回值声明，
 /// 空参数函数可以是 `len == 1 && *args == Void` 或 `len == 0`。
 pub enum CType {
-    Int { len: usize },
+    Int { len: usize, signed: bool },
     Float { len: usize },
     Void,
     // 为 C 兼容布局使用 ptr + len。
@@ -79,12 +79,22 @@ pub enum Loc {
     Stack(usize),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Ext {
+    #[default]
+    None = 0,
+    Sext,
+    Zext,
+}
+
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
 pub struct Piece {
     pub loc: Loc,
     pub offset: usize,
     pub size: usize,
+    pub ext: Ext,
 }
 
 impl Default for Piece {
@@ -93,6 +103,7 @@ impl Default for Piece {
             loc: Loc::Reg(Register::default()),
             offset: 0,
             size: 0,
+            ext: Ext::None,
         }
     }
 }
@@ -116,7 +127,7 @@ pub struct Place {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CTypeKind {
-    Int,
+    Int { signed: bool },
     Float,
     Struct,
     Array,
@@ -159,7 +170,7 @@ impl Layout {
 impl From<CType> for Layout {
     fn from(t: CType) -> Self {
         match t {
-            CType::Int { len } => {
+            CType::Int { len, signed } => {
                 // 标量align往往是自然对齐...
                 Layout {
                     size: len,
@@ -168,7 +179,7 @@ impl From<CType> for Layout {
                     offset: vec![],
                     // sub_layout: 用于聚合类型
                     sub_layout: vec![],
-                    kind: CTypeKind::Int,
+                    kind: CTypeKind::Int { signed },
                 }
             }
             CType::Float { len } => Layout {

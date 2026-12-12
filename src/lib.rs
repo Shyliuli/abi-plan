@@ -6,7 +6,7 @@ use std::io::Write;
 mod datastruct;
 mod loongarch64_lp64d;
 mod x86_64_sysv;
-pub use datastruct::{Allocation, CFunc, CType, CallPlan, Loc, Piece, Place, Register};
+pub use datastruct::{Allocation, CFunc, CType, CallPlan, Ext, Loc, Piece, Place, Register};
 use datastruct::{Backend, Layout};
 pub use loongarch64_lp64d::Loong64Register;
 use loongarch64_lp64d::LoongArch64Lp64dBackend;
@@ -55,7 +55,7 @@ fn run_backend<B: Backend>(f: CFunc, p: *mut CallPlan) -> i32 {
     .iter()
     .map(|i| match *i {
         // C 数组形参退化为指针
-        CType::Array { .. } => Layout::from(CType::Int { len: 8 }),
+        CType::Array { .. } => Layout::from(CType::Int { len: 8, signed: false }),
         t => Layout::from(t),
     })
     .collect();
